@@ -173,12 +173,12 @@ Earliest: 2022-12-12T15:06:31.0Z
 Latest  : 2022-12-12T20:18:37.0Z
 
  --to     Reads(hr)     Bases(hr)      Cumulative
-   1h             7      14.40 kb        14.40 kb
-   2h             4      14.08 kb        28.48 kb
-   3h             5      11.89 kb        40.37 kb
-   4h             4       6.73 kb        47.10 kb
-   5h             3       1.91 kb        49.01 kb
-   6h             2       1.33 kb        50.33 kb
+   1h         8,432      38.10 Mb        38.10 Mb
+   2h        42,310     210.55 Mb       248.65 Mb
+   3h        98,120     512.33 Mb       760.98 Mb
+   4h       110,540     598.21 Mb         1.36 Gb
+   5h        95,230     501.44 Mb         1.86 Gb
+   6h        60,110     320.19 Mb         2.18 Gb
 ```
 
 The `--to` column is the value to pass back to `ontime` to extract that cumulative subset.
