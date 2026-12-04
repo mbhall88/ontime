@@ -51,7 +51,12 @@ pub struct Cli {
     /// See --from (and docs) for examples
     #[clap(short = 't', long = "to", value_parser = validate_time, value_name = "DATE/DURATION", allow_hyphen_values = true)]
     pub latest: Option<String>,
-    /// Show the earliest and latest start times in the input and exit
+    /// Show per-hour reads/bases (plus the earliest/latest start times) and exit
+    ///
+    /// Prints a table of reads and bases sequenced in each hour of the run, with a running
+    /// cumulative total. The left column is the value to pass to `--to` to extract that
+    /// cumulative subset - e.g. pick the first hour whose cumulative yield reaches your
+    /// target, then re-run with `--to <N>h`.
     #[clap(short, long)]
     pub show: bool,
 }

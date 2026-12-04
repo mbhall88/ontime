@@ -57,6 +57,59 @@ pub fn valid_indices(
     (to_keep, nb_reads_to_keep)
 }
 
+/// One row of the per-hour sequencing summary printed by `--show`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct HourRow {
+    /// Upper bound of the hour bin, in whole hours since the first read. This is exactly
+    /// the value to pass to `--to` to obtain the subset up to and including this hour.
+    pub hour: i64,
+    /// Number of reads whose start time falls within this hour.
+    pub reads: u64,
+    /// Number of sequenced bases within this hour.
+    pub bases: u64,
+    /// Running total of bases up to and including this hour.
+    pub cumulative_bases: u64,
+}
+
+/// Summarise reads and bases for each hour since the first read's start time.
+///
+/// `pairs` holds `(start_time, num_bases)` for every read, in any order; the pairs are
+/// binned by the whole hour elapsed since `first`. Hours with no reads are still emitted
+/// (as zero rows) so the cumulative column stays contiguous, and the final partial hour
+/// is included as its own row.
+pub fn hourly_summary(
+    pairs: &[(PrimitiveDateTime, u64)],
+    first: &PrimitiveDateTime,
+) -> Vec<HourRow> {
+    if pairs.is_empty() {
+        return vec![];
+    }
+    let bin_of = |t: &PrimitiveDateTime| -> usize {
+        let secs = (*t - *first).whole_seconds().max(0);
+        (secs / 3600) as usize
+    };
+    let max_bin = pairs.iter().map(|(t, _)| bin_of(t)).max().unwrap_or(0);
+    let mut reads = vec![0u64; max_bin + 1];
+    let mut bases = vec![0u64; max_bin + 1];
+    for (t, len) in pairs {
+        let b = bin_of(t);
+        reads[b] += 1;
+        bases[b] += *len;
+    }
+    let mut rows = Vec::with_capacity(max_bin + 1);
+    let mut cumulative = 0u64;
+    for bin in 0..=max_bin {
+        cumulative += bases[bin];
+        rows.push(HourRow {
+            hour: bin as i64 + 1,
+            reads: reads[bin],
+            bases: bases[bin],
+            cumulative_bases: cumulative,
+        });
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,5 +260,40 @@ mod tests {
         let s = "11h30min12foo";
         let actual = Duration::from_str(s);
         assert!(actual.is_err())
+    }
+
+    #[test]
+    fn test_hourly_summary_empty() {
+        let first = PrimitiveDateTime::new(date!(2022 - 12 - 12), time!(12:00:00));
+        assert!(hourly_summary(&[], &first).is_empty());
+    }
+
+    #[test]
+    fn test_hourly_summary_bins_and_gaps() {
+        let first = PrimitiveDateTime::new(date!(2022 - 12 - 12), time!(12:00:00));
+        let pairs = vec![
+            // hour 1 (0-1h): two reads
+            (PrimitiveDateTime::new(date!(2022 - 12 - 12), time!(12:30:00)), 100),
+            (PrimitiveDateTime::new(date!(2022 - 12 - 12), time!(12:45:00)), 50),
+            // nothing in hour 2 (1-2h)
+            // hour 3 (2-3h): one read
+            (PrimitiveDateTime::new(date!(2022 - 12 - 12), time!(14:10:00)), 200),
+        ];
+        let rows = hourly_summary(&pairs, &first);
+
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            rows[0],
+            HourRow { hour: 1, reads: 2, bases: 150, cumulative_bases: 150 }
+        );
+        // empty hour is emitted so the cumulative column is contiguous
+        assert_eq!(
+            rows[1],
+            HourRow { hour: 2, reads: 0, bases: 0, cumulative_bases: 150 }
+        );
+        assert_eq!(
+            rows[2],
+            HourRow { hour: 3, reads: 1, bases: 200, cumulative_bases: 350 }
+        );
     }
 }

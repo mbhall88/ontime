@@ -5,6 +5,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - - -
+## [Unreleased]
+
+### Features
+
+* `--show` now prints a per-hour breakdown of reads and bases sequenced, with a running
+  cumulative total. The left (`--to`) column is the value to pass back to `ontime` to
+  extract that cumulative subset, so you can pick an hour by a yield target (e.g. the first
+  hour reaching 5 Gb) and subset by time. Bases are counted per read (fastx: all reads;
+  SAM/BAM: primary alignments only, so secondary/supplementary records do not inflate the
+  yield).
+
+- - -
 ## [0.3.1](https://github.com/mbhall88/ontime/compare/0.3.0...0.3.1) (2024-02-12)
 
 
