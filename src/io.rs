@@ -3,13 +3,13 @@ use anyhow::anyhow;
 use needletail::errors::ParseErrorKind::EmptyFile;
 use needletail::parse_fastx_file;
 use noodles_sam::alignment::record::data::field::Tag;
+use noodles_sam::alignment::record::Sequence;
 use noodles_util::alignment::io::Writer;
 use ontime::FastxRecordExt;
 use std::fs::File;
 use std::io::{BufRead, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
-use time::format_description::well_known::Rfc3339;
 use time::PrimitiveDateTime;
 
 /// A `Struct` used for seamlessly dealing with either compressed or uncompressed fasta/fastq files.
@@ -106,16 +106,20 @@ impl Fastx {
         };
         niffler::get_writer(file_handle, fmt, compression_lvl).map_err(IOError::CompressOutputError)
     }
-    /// Returns a vector containing the start time of each read.
+    /// Returns the start time and base count of each read, in file order.
+    ///
+    /// The returned vector is index-aligned with the reads as they appear in the file, so
+    /// the start times can be fed straight into [`valid_indices`](../fn.valid_indices.html)
+    /// while the base counts feed [`hourly_summary`](../fn.hourly_summary.html).
     ///
     /// # Errors
     /// If the file cannot be opened or there is an issue parsing any records then an
     /// `Err` containing a variant of [`IOError`](#ioerror) is returned.
-    pub fn start_times(&self) -> Result<Vec<PrimitiveDateTime>, IOError> {
-        let mut start_times: Vec<PrimitiveDateTime> = vec![];
+    pub fn read_metadata(&self) -> Result<Vec<(PrimitiveDateTime, u64)>, IOError> {
+        let mut metadata: Vec<(PrimitiveDateTime, u64)> = vec![];
         let mut reader = match parse_fastx_file(&self.path) {
             Ok(rdr) => rdr,
-            Err(e) if e.kind == EmptyFile => return Ok(start_times),
+            Err(e) if e.kind == EmptyFile => return Ok(metadata),
             Err(source) => return Err(IOError::ReadError { source }),
         };
 
@@ -126,12 +130,12 @@ impl Fastx {
                         Some(t) => t,
                         None => return Err(IOError::MissingTime(rec.start_line_number())),
                     };
-                    start_times.push(start_time)
+                    metadata.push((start_time, rec.num_bases() as u64))
                 }
                 Err(err) => return Err(IOError::ParseError { source: err }),
             }
         }
-        Ok(start_times)
+        Ok(metadata)
     }
 
     pub fn extract_reads_in_timeframe_into<T: Write>(
@@ -173,7 +177,7 @@ impl Fastx {
 }
 
 pub trait TimeExt {
-    fn start_times(&mut self) -> Result<Vec<PrimitiveDateTime>, IOError>;
+    fn read_metadata(&mut self) -> Result<Vec<(PrimitiveDateTime, u64)>, IOError>;
     fn extract_reads_in_timeframe_into(
         &mut self,
         reads_to_keep: &[bool],
@@ -183,8 +187,8 @@ pub trait TimeExt {
 }
 
 impl TimeExt for noodles_util::alignment::io::reader::Reader<Box<dyn BufRead>> {
-    fn start_times(&mut self) -> Result<Vec<PrimitiveDateTime>, IOError> {
-        let mut start_times: Vec<PrimitiveDateTime> = vec![];
+    fn read_metadata(&mut self) -> Result<Vec<(PrimitiveDateTime, u64)>, IOError> {
+        let mut metadata: Vec<(PrimitiveDateTime, u64)> = vec![];
         let header = self
             .read_header()
             .map_err(|source| IOError::ReadHeaderError {
@@ -206,11 +210,23 @@ impl TimeExt for noodles_util::alignment::io::reader::Reader<Box<dyn BufRead>> {
                 noodles_sam::alignment::record::data::field::Value::String(s) => s.to_string(),
                 _ => return Err(IOError::MissingTime(i as u64)),
             };
-            let start_time = PrimitiveDateTime::parse(&start_time, &Rfc3339)
-                .map_err(|_| IOError::MissingTime(i as u64))?;
-            start_times.push(start_time);
+            let start_time = ontime::parse_rfc3339_as_utc(&start_time)
+                .ok_or(IOError::MissingTime(i as u64))?;
+
+            // Count bases from primary records only; secondary and supplementary
+            // alignments of the same read would otherwise inflate the yield.
+            let flags = record.flags().map_err(|source| IOError::ParseAlignmentError {
+                source: anyhow::Error::from(source),
+            })?;
+            let nb_bases = if flags.is_secondary() || flags.is_supplementary() {
+                0
+            } else {
+                record.sequence().len() as u64
+            };
+
+            metadata.push((start_time, nb_bases));
         }
-        Ok(start_times)
+        Ok(metadata)
     }
 
     fn extract_reads_in_timeframe_into(

@@ -164,13 +164,33 @@ I want reads sequenced **between the third and fourth hours**
 $ ontime --from 3h --to 4h in.fq
 ```
 
-Check what the earliest and latest start times in the fastq are
+Check what the earliest and latest start times in the fastq are, along with a per-hour
+breakdown of how much was sequenced
 
 ```shell
 $ ontime --show in.fq
-Earliest: 2022-12-12T15:17:01.0Z
-Latest  : 2022-12-13T01:16:27.0Z
+Earliest: 2022-12-12T15:06:31.0Z
+Latest  : 2022-12-12T20:18:37.0Z
+
+ --to     Reads(hr)     Bases(hr)      Cumulative
+   1h         8,432      38.10 Mb        38.10 Mb
+   2h        42,310     210.55 Mb       248.65 Mb
+   3h        98,120     512.33 Mb       760.98 Mb
+   4h       110,540     598.21 Mb         1.36 Gb
+   5h        95,230     501.44 Mb         1.86 Gb
+   6h        60,110     320.19 Mb         2.18 Gb
 ```
+
+The `--to` column is the value to pass back to `ontime` to extract that cumulative subset.
+So if you only need a target amount of data from a sample (say the first 40 kb), read down
+the `Cumulative` column, pick the hour that reaches it, and subset by time:
+
+```shell
+$ ontime --to 3h -o subset.fq in.fq
+```
+
+Hours are counted from the first read's start time (the same anchor `--to`/`--from` use), so
+the cumulative shown for a given hour matches exactly what `--to <N>h` extracts.
 
 I like to be specific, give me the reads that were sequenced **while I was eating dinner** (
 see [note on time formats](#time-format))
@@ -201,7 +221,7 @@ Options:
   -L, --compress-level <1-21>  Compression level to use if compressing fastq output [default: 6]
   -f, --from <DATE/DURATION>   Earliest start time; otherwise the earliest time is used
   -t, --to <DATE/DURATION>     Latest start time; otherwise the latest time is used
-  -s, --show                   Show the earliest and latest start times in the input and exit
+  -s, --show                   Show per-hour reads/bases (plus earliest/latest times) and exit
   -h, --help                   Print help (see more with '--help')
   -V, --version                Print version
 ```
@@ -293,7 +313,9 @@ Options:
           See --from (and docs) for examples
 
   -s, --show
-          Show the earliest and latest start times in the input and exit
+          Show per-hour reads/bases (plus the earliest/latest start times) and exit
+
+          Prints a table of reads and bases sequenced each hour with a running cumulative total. The left column is the value to pass to --to to extract that cumulative subset.
 
   -h, --help
           Print help (see a summary with '-h')

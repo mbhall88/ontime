@@ -11,7 +11,7 @@ use itertools::Itertools;
 use itertools::MinMaxResult::{MinMax, NoElements, OneElement};
 use log::info;
 use log::LevelFilter;
-use ontime::{valid_indices, DurationExt};
+use ontime::{hourly_summary, valid_indices, DurationExt};
 use std::io::stdout;
 use time::format_description::well_known::Rfc3339;
 use time::format_description::FormatItem;
@@ -79,15 +79,18 @@ fn main() -> Result<()> {
 
     info!("Extracting read start times...");
 
-    let start_times = match input_format {
-        FileFormat::Fastx => input_fastx.start_times(),
-        FileFormat::Alignment => bam_reader.start_times(),
+    let reads_meta = match input_format {
+        FileFormat::Fastx => input_fastx.read_metadata(),
+        FileFormat::Alignment => bam_reader.read_metadata(),
     }
-    .context("Failed to extract start times")?;
+    .context("Failed to extract read metadata")?;
 
-    if start_times.is_empty() {
+    if reads_meta.is_empty() {
         return Err(anyhow!("Did not find any start times in the input"));
     }
+
+    // Start times in file order, index-aligned with the reads for the extraction path.
+    let start_times: Vec<PrimitiveDateTime> = reads_meta.iter().map(|(t, _)| *t).collect();
 
     info!("Gathered start times for {} reads", start_times.len());
 
@@ -101,6 +104,8 @@ fn main() -> Result<()> {
     if args.show {
         println!("Earliest: {}", first_timestamp.format(TIME_FMT)?);
         println!("Latest  : {}", last_timestamp.format(TIME_FMT)?);
+        println!();
+        print_hourly_summary(&reads_meta, &first_timestamp);
         return Ok(());
     }
     info!(
@@ -210,4 +215,52 @@ fn main() -> Result<()> {
     info!("Done! Kept {} reads", nb_reads_to_keep);
 
     Ok(())
+}
+
+/// Format a base count with a metric suffix for human-readable display, e.g. `5.13 Gb`.
+fn fmt_bases(n: u64) -> String {
+    let x = n as f64;
+    if x >= 1e9 {
+        format!("{:.2} Gb", x / 1e9)
+    } else if x >= 1e6 {
+        format!("{:.2} Mb", x / 1e6)
+    } else if x >= 1e3 {
+        format!("{:.2} kb", x / 1e3)
+    } else {
+        format!("{n} b")
+    }
+}
+
+/// Group an integer with thousands separators, e.g. `1234567` -> `1,234,567`.
+fn group(n: u64) -> String {
+    let s = n.to_string();
+    let len = s.len();
+    let mut out = String::with_capacity(len + len / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (len - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Print the per-hour reads/bases/cumulative table shown by `--show`.
+///
+/// The left column is the exact value to pass to `--to` to obtain that cumulative subset.
+fn print_hourly_summary(reads_meta: &[(PrimitiveDateTime, u64)], first: &PrimitiveDateTime) {
+    let rows = hourly_summary(reads_meta, first);
+    println!(
+        "{:>5}  {:>12}  {:>12}  {:>14}",
+        "--to", "Reads(hr)", "Bases(hr)", "Cumulative"
+    );
+    for row in &rows {
+        println!(
+            "{:>5}  {:>12}  {:>12}  {:>14}",
+            format!("{}h", row.hour),
+            group(row.reads),
+            fmt_bases(row.bases),
+            fmt_bases(row.cumulative_bases),
+        );
+    }
 }

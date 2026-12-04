@@ -404,19 +404,20 @@ fn output_is_lzma_compressed() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn show_earliest_and_latest() -> Result<(), Box<dyn std::error::Error>> {
+fn show_earliest_latest_and_hourly_summary() -> Result<(), Box<dyn std::error::Error>> {
+    // s1 (12:00) 1 base -> hour 1; s2 (14:00) 2 bases -> hour 3; s0 (18:00) 4 bases -> hour 7
     let text = indoc! {b"@s0 start_time=2022-12-12T18:00:00Z
-    A
+    ACGT
     +
-    1
+    IIII
     @s2 start_time=2022-12-12T14:00:00Z
-    G
+    GG
     +
-    4
+    II
     @s1 start_time=2022-12-12T12:00:00Z
     C
     +
-    1
+    I
     "};
     let mut file = tempfile::Builder::new().suffix(".fq").tempfile().unwrap();
     file.write_all(text).unwrap();
@@ -425,12 +426,17 @@ fn show_earliest_and_latest() -> Result<(), Box<dyn std::error::Error>> {
         .args(["--show", file.path().to_str().unwrap()])
         .unwrap()
         .stdout;
+    let s = output.to_str()?;
 
-    let expected = indoc! {b"Earliest: 2022-12-12T12:00:00.0Z
-    Latest  : 2022-12-12T18:00:00.0Z
-    "};
-
-    assert_eq!(output, expected);
+    // the earliest/latest header is preserved
+    assert!(s.contains("Earliest: 2022-12-12T12:00:00.0Z"));
+    assert!(s.contains("Latest  : 2022-12-12T18:00:00.0Z"));
+    // the hourly table is present and runs through the final (7th) hour
+    assert!(s.contains("Cumulative"));
+    assert!(s.contains("1h"));
+    assert!(s.contains("7h"));
+    // cumulative yield by the last hour is 1 + 2 + 4 = 7 bases
+    assert!(s.contains("7 b"));
 
     Ok(())
 }
