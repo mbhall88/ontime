@@ -4,7 +4,7 @@ use lazy_static::lazy_static;
 use needletail::parser::SequenceRecord;
 use regex::bytes::Regex;
 use time::format_description::well_known::Rfc3339;
-use time::{Duration, PrimitiveDateTime};
+use time::{Duration, OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
 lazy_static! {
     pub static ref DATETIME_RE: Regex = Regex::new(r"(start_time=|st:Z:)(?P<time>\S+)\s*").unwrap();
@@ -19,8 +19,22 @@ impl FastxRecordExt for SequenceRecord<'_> {
         let caps = DATETIME_RE.captures(self.id())?;
         let m = caps.name("time")?;
         let datetime = m.as_bytes().to_str_lossy();
-        PrimitiveDateTime::parse(&datetime, &Rfc3339).ok()
+        parse_rfc3339_as_utc(&datetime)
     }
+}
+
+/// Parse an RFC 3339 timestamp and normalise it to UTC.
+///
+/// ONT headers may carry the UTC offset (`Z`/`+00:00`) on some reads and a local offset
+/// (e.g. `+05:30`) on others within the same file. Parsing to a naive `PrimitiveDateTime`
+/// would discard the offset and place reads from different offsets on inconsistent clocks,
+/// shifting them by the offset difference. Converting every timestamp to UTC first keeps
+/// all reads on one clock, so ordering, `--from`/`--to` windows and the hourly summary are
+/// correct regardless of the offset each read was stamped with.
+pub fn parse_rfc3339_as_utc(datetime: &str) -> Option<PrimitiveDateTime> {
+    let odt = OffsetDateTime::parse(datetime, &Rfc3339).ok()?;
+    let utc = odt.to_offset(UtcOffset::UTC);
+    Some(PrimitiveDateTime::new(utc.date(), utc.time()))
 }
 
 pub trait DurationExt {
@@ -163,7 +177,8 @@ mod tests {
         let record = rec.unwrap();
 
         let actual = record.start_time().unwrap();
-        let expected = PrimitiveDateTime::new(date!(2021 - 07 - 08), time!(17:47:25));
+        // 17:47:25+01:00 normalised to UTC
+        let expected = PrimitiveDateTime::new(date!(2021 - 07 - 08), time!(16:47:25));
 
         assert_eq!(actual, expected)
     }
@@ -179,7 +194,8 @@ mod tests {
         let record = rec.unwrap();
 
         let actual = record.start_time().unwrap();
-        let expected = PrimitiveDateTime::new(date!(2021 - 07 - 08), time!(17:47:25.558027));
+        // 17:47:25.558027+01:00 normalised to UTC
+        let expected = PrimitiveDateTime::new(date!(2021 - 07 - 08), time!(16:47:25.558027));
 
         assert_eq!(actual, expected)
     }
@@ -260,6 +276,37 @@ mod tests {
         let s = "11h30min12foo";
         let actual = Duration::from_str(s);
         assert!(actual.is_err())
+    }
+
+    #[test]
+    fn test_mixed_offsets_normalise_to_same_instant() {
+        // the same instant stamped in two different offsets must compare equal once
+        // normalised to UTC (this is the NB46/NB47 mixed-offset case)
+        let utc = parse_rfc3339_as_utc("2026-11-11T11:05:34+00:00").unwrap();
+        let ist = parse_rfc3339_as_utc("2026-11-11T16:35:34+05:30").unwrap();
+        assert_eq!(utc, ist);
+        assert_eq!(
+            utc,
+            PrimitiveDateTime::new(date!(2026 - 11 - 11), time!(11:05:34))
+        );
+    }
+
+    #[test]
+    fn test_hourly_summary_no_phantom_gap_across_offsets() {
+        // two reads 30 min apart, stamped in different offsets but the same real hour;
+        // without UTC normalisation these would land ~5.5h apart
+        let first = parse_rfc3339_as_utc("2026-11-11T11:05:00+00:00").unwrap();
+        let pairs = vec![
+            (parse_rfc3339_as_utc("2026-11-11T11:05:00+00:00").unwrap(), 100),
+            (parse_rfc3339_as_utc("2026-11-11T16:35:00+05:30").unwrap(), 200), // == 11:05:00 UTC
+        ];
+        let rows = hourly_summary(&pairs, &first);
+        // both reads fall in hour 1; no empty hours are manufactured
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0],
+            HourRow { hour: 1, reads: 2, bases: 300, cumulative_bases: 300 }
+        );
     }
 
     #[test]

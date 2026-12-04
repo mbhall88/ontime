@@ -10,7 +10,6 @@ use std::fs::File;
 use std::io::{BufRead, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
-use time::format_description::well_known::Rfc3339;
 use time::PrimitiveDateTime;
 
 /// A `Struct` used for seamlessly dealing with either compressed or uncompressed fasta/fastq files.
@@ -211,8 +210,8 @@ impl TimeExt for noodles_util::alignment::io::reader::Reader<Box<dyn BufRead>> {
                 noodles_sam::alignment::record::data::field::Value::String(s) => s.to_string(),
                 _ => return Err(IOError::MissingTime(i as u64)),
             };
-            let start_time = PrimitiveDateTime::parse(&start_time, &Rfc3339)
-                .map_err(|_| IOError::MissingTime(i as u64))?;
+            let start_time = ontime::parse_rfc3339_as_utc(&start_time)
+                .ok_or(IOError::MissingTime(i as u64))?;
 
             // Count bases from primary records only; secondary and supplementary
             // alignments of the same read would otherwise inflate the yield.
